@@ -2,6 +2,20 @@
 
 This repository contains the trainer for `dinov2_vitb14_reg_at8_s5000`, the backbone used in our closed-loop stimulus-synthesis experiments in macaque visual cortex. We initialized DINOv2 ViT-B/14 with four register tokens from Meta's pretrained weights, then fine-tuned for 5,000 updates using unlabeled ImageNet images and an L∞ radius of 8/255.
 
+## Pretrained weights
+
+The fine-tuned backbones are available at [huggingface.co/jacob-prince/dinov2-robust](https://huggingface.co/jacob-prince/dinov2-robust). Each file is a PyTorch `state_dict` for `dinov2_vitb14_reg`, named `dinov2_vitb14_reg_at<radius>_s<updates>.pt`, where the radius is the L-infinity training bound in units of 1/255. The 8/255 run is saved after 100, 200, 500, 1,000, 2,000, 5,000, 10,000, 20,000, and 40,000 updates. The 1/255, 2/255, and 4/255 runs are saved after 100 to 5,000 updates. `SHA256SUMS.txt` lists the checksum of every file.
+
+```python
+import torch
+from huggingface_hub import hf_hub_download
+
+model = torch.hub.load("facebookresearch/dinov2", "dinov2_vitb14_reg")
+path = hf_hub_download("jacob-prince/dinov2-robust", "dinov2_vitb14_reg_at8_s5000.pt")
+model.load_state_dict(torch.load(path, map_location="cpu"))
+model.eval()
+```
+
 ## Training objective
 
 The original DINOv2 is a frozen teacher. For each clean crop, it supplies the final LayerNorm outputs for the class token, four register tokens, and 256 patch tokens. Seven steps of random-start projected gradient ascent find a perturbation that increases the mean squared error between the student's perturbed-image tokens and the teacher's clean-image tokens. AdamW then updates the student to reduce that same error. This adapts the FARE objective from CLIP embeddings to the entire DINOv2 token sequence. [Schlarmann et al., ICML 2024](https://github.com/chs20/RobustVLM)
