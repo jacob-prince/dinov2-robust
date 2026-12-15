@@ -10,6 +10,32 @@ The original DINOv2 is a frozen teacher. For each clean crop, it supplies the fi
 
 The loss curves are training minibatch measurements from the original 8/255 run. At Monkey B channel 250, an 8/255 test attack moved the fitted encoder's prediction across 1.88 times the measured response range for the original backbone and 0.14 times the range after fine-tuning. Held-out natural-image encoding correlations were 0.92 and 0.93 for that analysis. The spectral and gradient panels also measure fitted neural encoders. [Original training log](results/at8-training-log.csv)
 
+## ImageNet recognition
+
+On the 50,000 ImageNet-1k validation images, fine-tuning lowered top-1 accuracy from 84.6% to 65.4% with Meta's four-layer linear head for this backbone, which was trained on the original features; the original's 84.6% matches Meta's published value. Two measures that do not reuse that head fell by about 11.6 points: k-nearest-neighbor classification of the class token (k = 20, 200 training images per class) from 79.7% to 68.1%, and a new linear probe trained on each backbone's frozen features from 80.6% to 69.0%. Under a 10-step PGD attack on the classification loss, applied to 5,000 validation images, the original kept 2.7% top-1 at radius 1/255 and none at 4/255, while the fine-tuned backbone kept 60.0%, 37.0%, and 14.1% at 1, 4, and 8/255. Early in training the cost was larger: after 200 updates, the official head scored 0.5% and k-nearest-neighbor 23.3%. Accuracy then recovered with longer training, and the official head reached 70.9% after 40,000 updates. Smaller training radii cost less: 83.9% at 1/255 and 79.0% at 4/255 after 5,000 updates. [Accuracies with 95% intervals and paired differences](results/imagenet-accuracy.csv)
+
+![Clean accuracy by measure, accuracy under attack, and clean accuracy across fine-tuning updates and training radii](figures/imagenet-accuracy.png)
+
+To rerun the evaluation, download the two official linear heads next to the backbone weights. Then run `eval/imagenet_eval.py` once for each backbone, plus a second run with `--measures attack` for the attack. Omit `--weights` to evaluate the original. Point `--imagenet-val` at a validation directory with class subfolders, such as `val/n01440764/`. One A100 ran the full list in [`reference/eval_imagenet.sh`](reference/eval_imagenet.sh), 15 evaluations, in 76 minutes.
+
+```bash
+for layers in "" 4; do
+  curl -fL https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_reg4_linear${layers}_head.pth \
+    -o inputs/dinov2_vitb14_reg4_linear${layers}_head.pth
+done
+
+python -u eval/imagenet_eval.py \
+  --imagenet-val /path/to/imagenet/val --imagenet-train /path/to/imagenet/train \
+  --dinov2-repo inputs/dinov2 --base-weights inputs/dinov2_vitb14_reg4_pretrain.pth \
+  --linear-head inputs/dinov2_vitb14_reg4_linear_head.pth \
+  --linear4-head inputs/dinov2_vitb14_reg4_linear4_head.pth \
+  --weights runs/at8/dinov2_vitb14_reg_at8_s5000.pt \
+  --name at8_s5000 --output-dir runs/eval
+
+python eval/summarize.py --results-dir runs/eval \
+  --output-csv results/imagenet-accuracy.csv --output-figure figures/imagenet-accuracy.png
+```
+
 ## Rerun the 5,000-step fine-tune
 
 Use Python 3.12, PyTorch with CUDA and bfloat16 support, and an ImageNet-1k training directory in torchvision `ImageFolder` format. The original job requested one H100. The commands below use a CUDA 12.6 PyTorch build. Select the build that matches your GPU environment. [PyTorch installation commands](https://pytorch.org/get-started/previous-versions/)
