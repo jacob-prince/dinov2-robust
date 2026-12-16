@@ -6,25 +6,13 @@ We initialized DINOv2 ViT-B/14 with four register tokens from Meta's pretrained 
 
 **Contents**
 
-- [Feature accentuation before and after fine-tuning](#feature-accentuation-before-and-after-fine-tuning)
 - [Pretrained weights](#pretrained-weights)
 - [Training objective](#training-objective)
+- [Feature accentuation before and after fine-tuning](#feature-accentuation-before-and-after-fine-tuning)
 - [ImageNet recognition](#imagenet-recognition)
 - [Rerun the 5,000-step fine-tune](#rerun-the-5000-step-fine-tune)
 - [Closed-loop results](#closed-loop-results)
 - [Notes on the trainer and figures](#notes-on-the-trainer-and-figures)
-
-## Feature accentuation before and after fine-tuning
-
-Each sweep starts from one seed image and changes it to move a fitted neural encoder's predicted response to a target level. With the original DINOv2, the changes are fine texture. With the fine-tuned backbone, the changes are larger and object-level, and faces appear at high targets.
-
-![Accentuated image sweeps from five seed images with the original and the fine-tuned DINOv2](figures/accentuation-gallery.png)
-
-- **Backbones:** the original DINOv2 and the longest fine-tune, `dinov2_vitb14_reg_at8_s40000` (8/255, 40,000 updates).
-- **Encoders:** ridge readouts of frozen features, fitted to Monkey B channel 250. Held-out natural-image encoding correlations were 0.92 for the original and 0.93 for the fine-tune.
-- **Sweeps:** 11 target levels per seed, from −1.0 to 4.8 z. The figure shows six evenly spaced levels.
-- **Frames:** the response that the generating encoder predicts for the framed image. The original reached every target within 0.06 z. The fine-tune reached the highest target for the first seed and stopped 0.7 to 1.7 z short of it for the other four.
-- **Scope:** these sweeps are in-silico. The closed-loop experiments below used the 5,000-update checkpoint.
 
 ## Pretrained weights
 
@@ -73,6 +61,18 @@ This adapts the FARE objective from CLIP embeddings to the entire DINOv2 token s
 - **Loss curves:** training minibatch measurements from the original 8/255 run. [Original training log](results/at8-training-log.csv)
 - **Adversarial sensitivity:** at Monkey B channel 250, an 8/255 test attack moved the fitted encoder's prediction across 1.88 times the measured response range for the original backbone and 0.14 times the range after fine-tuning. Held-out natural-image encoding correlations were 0.92 and 0.93 for that analysis.
 - **Spectral and gradient panels:** these also measure fitted neural encoders.
+
+## Feature accentuation before and after fine-tuning
+
+Each sweep starts from one seed image and changes it to move a fitted neural encoder's predicted response to a target level. With the original DINOv2, the changes are fine texture. With the fine-tuned backbone, the changes are larger and object-level, and faces appear at high targets.
+
+![Accentuated image sweeps from five seed images with the original and the fine-tuned DINOv2](figures/accentuation-gallery.png)
+
+- **Backbones:** the original DINOv2 and the longest fine-tune, `dinov2_vitb14_reg_at8_s40000` (8/255, 40,000 updates).
+- **Encoders:** ridge readouts of frozen features, fitted to Monkey B channel 250. Held-out natural-image encoding correlations were 0.92 for the original and 0.93 for the fine-tune.
+- **Sweeps:** 11 target levels per seed, from −1.0 to 4.8 z. The figure shows six evenly spaced levels.
+- **Frames:** the response that the generating encoder predicts for the framed image. The original reached every target within 0.06 z. The fine-tune reached the highest target for the first seed and stopped 0.7 to 1.7 z short of it for the other four.
+- **Scope:** these sweeps are in-silico. The closed-loop experiments below used the 5,000-update checkpoint.
 
 ## ImageNet recognition
 
