@@ -4,7 +4,9 @@ This repository contains the trainer for `dinov2_vitb14_reg_at8_s5000`, the back
 
 ## Pretrained weights
 
-The fine-tuned backbones are available at [huggingface.co/jacob-prince/dinov2-robust](https://huggingface.co/jacob-prince/dinov2-robust). Each file is a PyTorch `state_dict` for `dinov2_vitb14_reg`, named `dinov2_vitb14_reg_at<radius>_s<updates>.pt`, where the radius is the L-infinity training bound in units of 1/255. The 8/255 run is saved after 100, 200, 500, 1,000, 2,000, 5,000, 10,000, 20,000, and 40,000 updates. The 1/255, 2/255, and 4/255 runs are saved after 100 to 5,000 updates. `SHA256SUMS.txt` lists the checksum of every file.
+The fine-tuned backbones are available at [huggingface.co/jacob-prince/dinov2-robust](https://huggingface.co/jacob-prince/dinov2-robust). Each file is a PyTorch `state_dict` for `dinov2_vitb14_reg`, named `dinov2_vitb14_reg_at<radius>_s<updates>.pt`, where the radius is the L-infinity training bound in units of 1/255. The 8/255 run is saved after 100, 200, 500, 1,000, 2,000, 5,000, 10,000, 20,000, and 40,000 updates. The 1/255, 2/255, and 4/255 runs are saved after 100 to 5,000 updates. `SHA256SUMS.txt` lists the checksum of every file. Each `log_at<radius>.pt` file is a tensor of training losses with three columns: update, attacked distance before the update, and clean distance after it. `log_at8_from5000.pt` covers the continuation of the 8/255 run.
+
+The example needs `torch` and `huggingface_hub`. It loads the architecture from the upstream default branch through Torch Hub. For a pinned upstream revision, use `load_backbone` with the checkout described under [Rerun the 5,000-step fine-tune](#rerun-the-5000-step-fine-tune).
 
 ```python
 import torch
@@ -30,9 +32,13 @@ On the 50,000 ImageNet-1k validation images, fine-tuning lowered top-1 accuracy 
 
 ![Clean accuracy by measure, accuracy under attack, and clean accuracy across fine-tuning updates and training radii](figures/imagenet-accuracy.png)
 
-To rerun the evaluation, download the two official linear heads next to the backbone weights. Then run `eval/imagenet_eval.py` once for each backbone, plus a second run with `--measures attack` for the attack. Omit `--weights` to evaluate the original. Point `--imagenet-val` at a validation directory with class subfolders, such as `val/n01440764/`. One A100 ran the full list in [`reference/eval_imagenet.sh`](reference/eval_imagenet.sh), 15 evaluations, in 76 minutes.
+The table covers the original backbone, the nine checkpoints of the 8/255 run, and the 5,000-update checkpoints of the 1/255, 2/255, and 4/255 runs. The earlier checkpoints of the three smaller radii were not evaluated. A rerun of all 15 evaluations on H100 GPUs, from the Hugging Face files and the setup below, matched the table within 0.04 points for the official heads, k-nearest-neighbor, and attack measures, and within 0.10 points for the linear probe, which is trained anew in each run.
+
+To rerun the evaluation, first create the environment and the `inputs` directory as described under [Rerun the 5,000-step fine-tune](#rerun-the-5000-step-fine-tune). Then download the fine-tuned weights and the two official linear heads. Next, run `eval/imagenet_eval.py` once for each backbone, plus a second run with `--measures attack` for the attack. Omit `--weights` to evaluate the original. Point `--imagenet-val` at a validation directory with class subfolders, such as `val/n01440764/`. One A100 ran the full list in [`reference/eval_imagenet.sh`](reference/eval_imagenet.sh), 15 evaluations, in 76 minutes.
 
 ```bash
+hf download jacob-prince/dinov2-robust dinov2_vitb14_reg_at8_s5000.pt --local-dir runs/at8
+
 for layers in "" 4; do
   curl -fL https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_reg4_linear${layers}_head.pth \
     -o inputs/dinov2_vitb14_reg4_linear${layers}_head.pth
@@ -59,6 +65,7 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install torch==2.10.0 torchvision==0.25.0 \
   --index-url https://download.pytorch.org/whl/cu126
+python -m pip install huggingface_hub matplotlib
 
 mkdir -p inputs
 git clone https://github.com/facebookresearch/dinov2.git inputs/dinov2
@@ -95,7 +102,7 @@ For a quick smoke test, use the same command with a fresh `--output-dir runs/smo
 
 For the radius series, repeat with `--epsilon 1`, `2`, or `4` and a separate output directory for each. To reproduce the historical continuation of the 8/255 run, use the original `runs/at8` directory and change `--steps 5000` to `--resume 5000 --steps 40000`. The continuation loads the student weights, keeps the original teacher, and starts a fresh optimizer and warm-up. It was used for the checkpoint series. The experiments used the 5,000-step checkpoint.
 
-To load a trained backbone for analysis, run from the cloned repository:
+To load a trained or downloaded backbone for analysis, run from the cloned repository:
 
 ```python
 from pathlib import Path
