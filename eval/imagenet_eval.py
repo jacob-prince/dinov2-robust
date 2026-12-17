@@ -5,6 +5,8 @@ images, DINO k-nearest-neighbor classification of the last-layer class token aga
 and a linear probe trained on the same frozen training-subset features. Writes <output-dir>/<name>_clean.npz.
 --measures attack: top-1 of backbone plus official four-layer head under L-infinity PGD on the cross-entropy loss, on a
 fixed random subset of validation images. Writes <output-dir>/<name>_attack.npz.
+--measures attack --attack-norm l2: the same attack with an L2 bound on the perturbation, in pixel units for inputs in
+[0, 1]. Writes <output-dir>/<name>_attackl2.npz.
 
 Per-image correctness is saved so that summarize.py can compute intervals and paired differences between backbones.
 """
@@ -46,12 +48,16 @@ def parse_args():
     parser.add_argument("--knn-temperature", type=float, default=0.07)
     parser.add_argument("--probe-epochs", type=int, default=20)
     parser.add_argument("--attack-images", type=int, default=5000)
-    parser.add_argument("--attack-radii", type=float, nargs="+", default=[1, 4, 8], help="L-infinity radii in units of 1/255")
+    parser.add_argument("--attack-norm", choices=("linf", "l2"), default="linf")
+    parser.add_argument("--attack-radii", type=float, nargs="+",
+                        help="L-infinity radii in units of 1/255 (default 1 4 8), or L2 radii in pixel units (default 1.5 3 6)")
     parser.add_argument("--attack-steps", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=250)
     parser.add_argument("--attack-batch-size", type=int, default=50, help="Smaller batches fit the PGD gradients in memory")
     parser.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "8")))
     args = parser.parse_args()
+    if args.attack_radii is None:
+        args.attack_radii = [1, 4, 8] if args.attack_norm == "linf" else [1.5, 3, 6]
     if args.measures == "clean" and args.imagenet_train is None:
         parser.error("--imagenet-train is required for the clean measures")
     return args
@@ -192,8 +198,13 @@ def clean(args, model, device):
     print(f"saved {path}", flush=True)
 
 
+def l2_norm(x):
+    return x.flatten(1).norm(dim=1).clamp_min(1e-12)[:, None, None, None]
+
+
 def attack(args, model, device):
-    path = args.output_dir / f"{args.name}_attack.npz"
+    l2 = args.attack_norm == "l2"
+    path = args.output_dir / f"{args.name}_{'attackl2' if l2 else 'attack'}.npz"
     val = ImageFolder(args.imagenet_val, eval_transform())
     indices = np.sort(np.random.default_rng(SEED).choice(len(val), args.attack_images, replace=False))
     loader = torch.utils.data.DataLoader(torch.utils.data.Subset(val, indices.tolist()), batch_size=args.attack_batch_size,
@@ -208,17 +219,28 @@ def attack(args, model, device):
         with torch.no_grad():
             correct[0].append((head(model.features(pixels)).argmax(1) == y).cpu())
         for r in args.attack_radii:
-            eps = r / 255
+            eps = r if l2 else r / 255
             step = 2.5 * eps / args.attack_steps
-            delta = ((torch.rand_like(pixels) * 2 - 1) * eps).requires_grad_(True)
+            if l2:  # uniform random start in the L2 ball
+                delta = torch.randn_like(pixels)
+                delta = delta / l2_norm(delta) * eps * torch.rand(len(pixels), 1, 1, 1, device=device) ** (1 / delta[0].numel())
+            else:
+                delta = (torch.rand_like(pixels) * 2 - 1) * eps
+            delta.requires_grad_(True)
             for _ in range(args.attack_steps):
                 loss = F.cross_entropy(head(model.features((pixels + delta).clamp(0, 1))), y)
                 gradient, = torch.autograd.grad(loss, delta)
-                delta = (delta + step * gradient.sign()).clamp(-eps, eps).detach().requires_grad_(True)
+                if l2:  # normalized-gradient step, then projection onto the ball
+                    delta = delta + step * gradient / l2_norm(gradient)
+                    delta = delta * (eps / l2_norm(delta)).clamp(max=1)
+                else:
+                    delta = (delta + step * gradient.sign()).clamp(-eps, eps)
+                delta = delta.detach().requires_grad_(True)
             with torch.no_grad():
                 correct[r].append((head(model.features((pixels + delta).clamp(0, 1))).argmax(1) == y).cpu())
         print(f"  {sum(len(c) for c in correct[0]):5d}/{len(indices)} | {time.monotonic() - started:.0f}s", flush=True)
-    results = {f"attack_r{r:g}_top1": torch.cat(c).numpy() for r, c in correct.items()}
+    key = "attack_l2e{:g}_top1" if l2 else "attack_r{:g}_top1"
+    results = {(key if r else "attack_r{:g}_top1").format(r): torch.cat(c).numpy() for r, c in correct.items()}
     for key, value in results.items():
         print(f"{key}: {value.mean():.4f}", flush=True)
     np.savez_compressed(path, indices=indices, labels=np.asarray(val.targets)[indices], **results)
