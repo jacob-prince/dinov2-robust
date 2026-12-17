@@ -239,8 +239,9 @@ def attack(args, model, device):
             with torch.no_grad():
                 correct[r].append((head(model.features((pixels + delta).clamp(0, 1))).argmax(1) == y).cpu())
         print(f"  {sum(len(c) for c in correct[0]):5d}/{len(indices)} | {time.monotonic() - started:.0f}s", flush=True)
-    key = "attack_l2e{:g}_top1" if l2 else "attack_r{:g}_top1"
-    results = {(key if r else "attack_r{:g}_top1").format(r): torch.cat(c).numpy() for r, c in correct.items()}
+    # radius 0 is the clean accuracy of the attacked subset; L2 radii are written with "p" as the decimal point
+    results = {(f"attack_l2e{r:g}_top1".replace(".", "p") if l2 and r else f"attack_r{r:g}_top1"): torch.cat(c).numpy()
+               for r, c in correct.items()}
     for key, value in results.items():
         print(f"{key}: {value.mean():.4f}", flush=True)
     np.savez_compressed(path, indices=indices, labels=np.asarray(val.targets)[indices], **results)
