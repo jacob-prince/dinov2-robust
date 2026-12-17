@@ -3,8 +3,8 @@
 Accuracies get 95% Wilson intervals over images. Differences from the original backbone are paired over the same images
 (mean per-image difference with a normal 95% interval).
 
-Result names: "original", "at<radius>_s<updates>" for the L-infinity all-token fine-tunes, and
-"l2e<radius>_<objective>_s<updates>" for the L2 fine-tunes (objective cls, clsce, or ce; "p" is the decimal point).
+Result names: "original", or "<norm>_e<radius>_<objective>_s<updates>" for a fine-tune. The norm is linf (radius in
+units of 1/255) or l2 (radius in pixel units, "p" as the decimal point). The objective is tokens, cls, clsce, or ce.
 """
 
 import argparse
@@ -24,8 +24,8 @@ RED = "#E53935"                       # DINOv2, as in the other figures of this 
 LIGHT = "#F19290"                     # the fine-tuned backbone: a lighter tint of the same red
 BLUE = "#1E88E5"                      # the L2 class-token fine-tunes
 ORANGE = "#FB8C00"                    # the L2 fine-tunes that use labels
-MAIN = "at8_s5000"
-L2_NAME = r"l2e(\d+(?:p\d+)?)_(cls|clsce|ce)_s(\d+)"
+MAIN = "linf_e8_tokens_s5000"
+NAME = r"(linf|l2)_e(\d+(?:p\d+)?)_(tokens|cls|clsce|ce)_s(\d+)"
 OBJECTIVES = {"cls": "class-token MSE", "clsce": "cross-entropy + class-token MSE", "ce": "cross-entropy"}
 CLEAN = ["head4_top1", "head4_top5", "head1_top1", "head1_top5", "knn_top1", "knn_top5", "probe_top1", "probe_top5"]
 
@@ -57,27 +57,36 @@ def load(results_dir):
     for path in sorted(results_dir.glob("*.npz")):
         name, kind = path.stem.rsplit("_", 1)
         data = np.load(path)
-        results.setdefault(name, {}).update({k: data[k] for k in data.files if k.endswith("_top1") or k.endswith("_top5")})
+        for key in data.files:  # both attack files hold the clean accuracy of the attacked subset; keep the first
+            if key.endswith("_top1") or key.endswith("_top5"):
+                results.setdefault(name, {}).setdefault(key, data[key])
     return results
+
+
+def parse(name):
+    """(norm, radius, objective, updates) for a fine-tune, or None for the original."""
+    match = re.fullmatch(NAME, name)
+    if match is None:
+        if name != "original":
+            raise ValueError(f"Unrecognized result name: {name}")
+        return None
+    return match[1], float(match[2].replace("p", ".")), match[3], int(match[4])
 
 
 def describe_l2(name):
     """(radius, objective, updates) for an L2 fine-tune, or None."""
-    match = re.fullmatch(L2_NAME, name)
-    if match is None:
-        return None
-    return float(match[1].replace("p", ".")), match[2], int(match[3])
+    parsed = parse(name)
+    return parsed[1:] if parsed and parsed[0] == "l2" else None
 
 
 def describe(name):
     if name == "original":
         return "DINOv2", 0, 0
-    if describe_l2(name):
-        epsilon, objective, steps = describe_l2(name)
+    norm, epsilon, objective, steps = parse(name)
+    if norm == "l2":
         return f"DINOv2 fine-tuned, L2 {epsilon:g}, {OBJECTIVES[objective]}, {steps} updates", epsilon, steps
-    epsilon, steps = map(int, re.fullmatch(r"at(\d+)_s(\d+)", name).groups())
-    label = "DINOv2 fine-tuned" if name == MAIN else f"DINOv2 fine-tuned, {epsilon}/255, {steps} updates"
-    return label, epsilon, steps
+    label = "DINOv2 fine-tuned" if name == MAIN else f"DINOv2 fine-tuned, {epsilon:g}/255, {steps} updates"
+    return label, int(epsilon), steps
 
 
 def table(results):
@@ -122,14 +131,17 @@ def variants_figure(results, path):
     """Clean accuracy against attacked accuracy, one point per backbone, for an L-infinity and an L2 attack."""
     set_style()
     groups = [
-        ("L-infinity, all tokens, 5,000 updates", LIGHT, "o", sorted([n for n in results if re.fullmatch(r"at\d+_s5000", n)], key=lambda n: describe(n)[1])),
+        ("L-infinity, all tokens, 5,000 updates", LIGHT, "o", sorted([n for n in results if re.fullmatch(r"linf_e\d+_tokens_s5000", n)], key=lambda n: describe(n)[1])),
         ("L2, class token, 20,000 updates", BLUE, "s", sorted([n for n in results if (describe_l2(n) or (0, "", 0))[1:] == ("cls", 20000)], key=lambda n: describe(n)[1])),
-        ("L2 1.5, 50,000 updates: class token (unmarked), class token + labels, labels", ORANGE, "D", [n for n in ("l2e1p5_cls_s50000", "l2e1p5_clsce_s50000", "l2e1p5_ce_s50000") if n in results]),
+        ("L2 1.5, 50,000 updates: class token (unmarked), class token + labels, labels", ORANGE, "D", [n for n in ("l2_e1p5_cls_s50000", "l2_e1p5_clsce_s50000", "l2_e1p5_ce_s50000") if n in results]),
     ]
-    panels = [(x, y, xl, yl) for x, xl in (("head4_top1", "Clean top-1, official linear head (%)"), ("knn_top1", "Clean top-1, kNN (%)"))
-              for y, yl in (("attack_r4_top1", "Top-1 under L-infinity 4/255 (%)"), ("attack_l2e3_top1", "Top-1 under L2 3 (%)"))]
-    fig, axes = plt.subplots(2, 2, figsize=(180 / 25.4, 150 / 25.4), gridspec_kw={"wspace": 0.3, "hspace": 0.4})
-    for ax, (x, y, xl, yl) in zip(axes.ravel(), panels):
+    panels = [(x, y, xl, yl, f"{yt} by {xt}")
+              for x, xl, xt in (("head4_top1", "Clean top-1, official linear head (%)", "linear-head accuracy"),
+                                ("knn_top1", "Clean top-1, kNN (%)", "kNN accuracy"))
+              for y, yl, yt in (("attack_r4_top1", "Top-1 under L-infinity 4/255 (%)", "Accuracy under L-infinity attack"),
+                                ("attack_l2e3_top1", "Top-1 under L2 3 (%)", "Accuracy under L2 attack"))]
+    fig, axes = plt.subplots(2, 2, figsize=(180 / 25.4, 150 / 25.4), gridspec_kw={"wspace": 0.3, "hspace": 0.45})
+    for ax, (x, y, xl, yl, title) in zip(axes.ravel(), panels):
         for label, color, marker, names in groups:
             names = [n for n in names if x in results[n] and y in results[n]]
             xs = [100 * results[n][x].mean() for n in names]
@@ -137,16 +149,22 @@ def variants_figure(results, path):
             ax.plot(xs, ys, color=color, lw=1, ls="-" if marker != "D" else ":", label=label)
             for n, px, py in zip(names, xs, ys):
                 tag = {"cls": "", "clsce": "+labels", "ce": "labels"}[describe_l2(n)[1]] if marker == "D" else f"{describe(n)[1]:g}"
-                ax.annotate(tag, (px, py), textcoords="offset points", xytext=(3, 3), fontsize=5, color=color)
+                # labels of neighboring points stay apart: L2 class-token labels below left, L-infinity labels of the
+                # large radii above left, the rest above right
+                below, left = marker == "s", marker == "s" or (marker == "o" and describe(n)[1] >= 4)
+                ax.annotate(tag, (px, py), textcoords="offset points", xytext=(-4 if left else 4, -4 if below else 3),
+                            fontsize=5, color=color, ha="right" if left else "left", va="top" if below else "bottom")
         if x in results["original"] and y in results["original"]:
             point(ax, 100 * results["original"][x].mean(), results["original"][y], RED, "o", label="DINOv2")
         ax.set_xlabel(xl)
         ax.set_ylabel(yl)
+        ax.set_title(title)
+        ax.set_ylim(bottom=-4)
         ax.grid(lw=0.4, color="0.9")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.01))
     for letter, ax in zip("abcd", axes.ravel()):
-        ax.text(-0.12, 1.04, letter, transform=ax.transAxes, fontsize=10, fontweight="bold", va="bottom")
+        ax.text(-0.12, 1.08, letter, transform=ax.transAxes, fontsize=10, fontweight="bold", va="bottom")
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=300, bbox_inches="tight", facecolor="white")
 
@@ -161,8 +179,8 @@ def set_style():
 def figure(results, path):
     set_style()
     models = [("original", "DINOv2", RED), (MAIN, "DINOv2 fine-tuned", LIGHT)]
-    series = sorted([n for n in results if n.startswith("at8_s")], key=lambda n: describe(n)[2])
-    radii = sorted([n for n in results if n.endswith("_s5000")], key=lambda n: describe(n)[1])
+    series = sorted([n for n in results if n.startswith("linf_e8_tokens_s")], key=lambda n: describe(n)[2])
+    radii = sorted([n for n in results if re.fullmatch(r"linf_e\d+_tokens_s5000", n)], key=lambda n: describe(n)[1])
     panels = 4 if len(series) > 1 or len(radii) > 1 else 2
     rows = panels // 2
     fig, axes = plt.subplots(rows, 2, figsize=(180 / 25.4, 62 * rows / 25.4), gridspec_kw={"wspace": 0.3, "hspace": 0.55})

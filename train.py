@@ -73,7 +73,8 @@ def train(args):
     use_bf16 = device.type == "cuda"
     eps = args.epsilon / 255
     alpha = 2.5 * eps / PGD_STEPS
-    prefix = f"{MODEL}_at{args.epsilon:g}"
+    run = f"linf_e{args.epsilon:g}_tokens".replace(".", "p")
+    prefix = f"{MODEL}_{run}"
 
     def checkpoint(step):
         return args.output_dir / f"{prefix}_s{step}.pt"
@@ -81,7 +82,7 @@ def train(args):
     schedule = CONTINUATION_CHECKPOINTS if args.resume else FRESH_CHECKPOINTS
     save_steps = {s for s in schedule if args.resume < s <= args.steps} | {args.steps}
     suffix = f"_from{args.resume}" if args.resume else ""
-    log_path = args.output_dir / f"log_at{args.epsilon:g}{suffix}.csv"
+    log_path = args.output_dir / f"log_{run}{suffix}.csv"
     for path in [log_path, *(checkpoint(s) for s in sorted(save_steps))]:
         if path.exists():
             raise FileExistsError(f"Output already exists: {path}")
