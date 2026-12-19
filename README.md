@@ -27,7 +27,7 @@ Every file is named by one pattern, in a folder for its perturbation norm:
 | --- | --- |
 | `<norm>` | `linf` or `l2`, the bound on the training perturbation |
 | `<radius>` | For `linf`, in units of 1/255. For `l2`, in pixel units for inputs in [0, 1], with `p` as the decimal point. |
-| `<objective>` | `tokens`: all 261 final tokens matched to the teacher. `cls`: the class token matched to the teacher. `clsce`: class token plus ImageNet labels. `ce`: ImageNet labels only. |
+| `<objective>` | `tokens`: mean squared error to the teacher over all 261 final tokens (class, register and patch). `cls`: mean squared error to the teacher on the final class token only. `clsce`: the `cls` term plus the cross-entropy of ImageNet classification through a frozen linear head. `ce`: that cross-entropy only. The head is described under [Objectives](#objectives). |
 | `<updates>` | Number of fine-tuning updates |
 
 | Folder | Objective | Radius | Saved after these updates |
@@ -272,21 +272,23 @@ These ten checkpoints come from a separate exploration of adversarial fine-tunin
 | What is matched to the teacher | all 261 final tokens | the final class token only (`cls`) |
 | Labels | none | none for `cls`; ImageNet labels for `clsce` and `ce` |
 | Updates | 5,000 (8/255 continued to 40,000) | 20,000 or 50,000 |
-| Optimizer | AdamW, 1e-5 constant after a 50-step warm-up | AdamW, peak 2e-5, 2,000-step warm-up, cosine decay to 1e-7, layer-wise rate decay 0.75 |
-| Batch size, precision | 128, bfloat16 | 64, float32 |
+| Optimizer | AdamW, 1e-5 constant after a 50-step warm-up | AdamW, peak 2e-5, 2,000-step warm-up, cosine decay to 1e-7 over 50,000 updates, layer-wise rate decay 0.75. The 20,000-update runs stop partway through this schedule, at 69% of the peak rate. |
+| Batch size, precision | 128, bfloat16 | 64 on one GPU, float32 |
 | Random resized crop scale | 0.35–1.0 | 0.08–1.0 |
 
 ### Objectives
 
 - **`cls`** (class-token distillation, no labels): mean squared error between the student's final class token for the perturbed image and the teacher's for the clean image. The attack maximizes the same error. This is the closest analog of the objective above, restricted to one token.
-- **`clsce`** (labels + distillation): cross-entropy of Meta's frozen four-layer linear head on the perturbed image, plus the `cls` term with weight 1. The attack maximizes the sum.
+- **`clsce`** (labels + distillation): cross-entropy of ImageNet-1k classification on the perturbed image through a frozen linear head, plus the `cls` term with weight 1. The attack maximizes the sum.
 - **`ce`** (labels only): the cross-entropy term alone, which is standard adversarial training of the backbone under a frozen head.
+
+**The head in `clsce` and `ce`** is the linear classifier Meta released with this backbone (`dinov2_vitb14_reg4_linear4_head`), called the four-layer head in this README. It is a single linear layer from 3,840 features to 1,000 classes. The 3,840 features are five 768-dimensional vectors: the class tokens of the last four blocks and the mean patch token of the last block. "Four-layer" refers to the four blocks it reads, not to its depth. Its weights are never updated, so the labels change only the backbone. The cross-entropy therefore acts on the class tokens of four blocks and on the patch tokens, while the `cls` term acts on the final class token alone.
 
 ### Files
 
 The files are in the `l2/` folder of [huggingface.co/jacob-prince/dinov2-robust](https://huggingface.co/jacob-prince/dinov2-robust) and are listed under [Pretrained weights](#pretrained-weights). Each is a `state_dict` for `dinov2_vitb14_reg` and loads with the example there, using a file name such as `l2/dinov2_vitb14_reg_l2_e3_cls_s20000.pt`.
 
-The seven 20,000-update files share one schedule and differ only in radius. The 50,000-update files share another schedule and differ only in objective.
+The seven 20,000-update files differ only in radius, and the three 50,000-update files differ only in objective. Both groups follow the same learning-rate schedule; the 20,000-update runs are its first 20,000 updates.
 
 ### ImageNet recognition, same evaluation as above
 
