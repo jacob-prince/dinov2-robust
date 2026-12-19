@@ -11,7 +11,7 @@ We initialized DINOv2 ViT-B/14 with four register tokens from Meta's pretrained 
 - [Feature accentuation before and after fine-tuning](#feature-accentuation-before-and-after-fine-tuning)
 - [ImageNet recognition](#imagenet-recognition)
 - [Rerun the 5,000-step fine-tune](#rerun-the-5000-step-fine-tune)
-- [Encoder measurements across radii and checkpoints](#encoder-measurements-across-radii-and-checkpoints)
+- [Closed-loop results](#closed-loop-results)
 - [A second set of fine-tunes: L2 perturbations, class-token and label objectives](#a-second-set-of-fine-tunes-l2-perturbations-class-token-and-label-objectives)
 - [Notes on the trainer and figures](#notes-on-the-trainer-and-figures)
 
@@ -89,7 +89,7 @@ Each sweep starts from one seed image and changes it to move a fitted neural enc
 - **Encoders:** ridge readouts of frozen features, fitted to Monkey B channel 250. Held-out natural-image encoding correlations were 0.92 for the original and 0.93 for the fine-tune.
 - **Sweeps:** 11 target levels per seed, from −1.0 to 4.8 z. The figure shows six evenly spaced levels.
 - **Frames:** the response that the generating encoder predicts for the framed image. The original reached every target within 0.06 z. The fine-tune reached the highest target for the first seed and stopped 0.7 to 1.7 z short of it for the other four.
-- **Scope:** these sweeps are in-silico. The closed-loop experiments used the 5,000-update checkpoint.
+- **Scope:** these sweeps are in-silico. The closed-loop experiments below used the 5,000-update checkpoint.
 
 ## ImageNet recognition
 
@@ -231,9 +231,23 @@ model = load_backbone(
 )
 ```
 
-## Encoder measurements across radii and checkpoints
+## Closed-loop results
 
-The original backbone and each fine-tuned checkpoint were fitted to macaque neural responses with ridge readouts of frozen features.
+Both backbones were fitted to macaque neural responses with ridge readouts of frozen features. These are the snapshots from the first three control sessions.
+
+The first figure shows Monkey R channel 64: example stimulus sweeps, natural-image prediction, and recorded control.
+
+![Monkey R channel 64 stimulus sweeps, held-out natural-image prediction, and measured control](figures/monkey-r-closed-loop.png)
+
+The second figure summarizes the three recording sites. Across those sites, the mean natural-image encoding correlation was 0.71 for the original model and 0.72 after fine-tuning.
+
+| Site | Control slope, original | Control slope, fine-tuned |
+| --- | --- | --- |
+| Monkey B | 0.04 | 0.14 |
+| Monkey P | 0.26 | 0.47 |
+| Monkey R | 0.50 | 0.90 |
+
+![Natural-image prediction and measured control across the three experimental sites](figures/closed-loop-summary.png)
 
 The checkpoint-series figure shows the effect of radius and training duration on three things:
 
@@ -322,7 +336,7 @@ Columns: clean top-1 for Meta's four-layer head, Meta's one-layer head, kNN and 
 
 ### Gradient of the fitted neural encoders
 
-The same measures as panels a to c of the checkpoint-series figure under [Encoder measurements across radii and checkpoints](#encoder-measurements-across-radii-and-checkpoints), computed with the same script and data for the ten L2 fine-tunes: ridge readouts fitted to 47 sites of one monkey in the 150 to 200 ms window, the layer chosen per site by cross-validation, and the gradient of the predicted response with respect to the image. The spectral slope is minus the slope of log power on log spatial frequency, so a larger value means less high spatial frequency. Values are medians over sites.
+The same measures as panels a to c of the checkpoint-series figure under [Closed-loop results](#closed-loop-results), computed with the same script and data for the ten L2 fine-tunes: ridge readouts fitted to 47 sites of one monkey in the 150 to 200 ms window, the layer chosen per site by cross-validation, and the gradient of the predicted response with respect to the image. The spectral slope is minus the slope of log power on log spatial frequency, so a larger value means less high spatial frequency. Values are medians over sites.
 
 | Backbone | Clean top-1, four-layer head | Spectral slope | Gradient norm (z per unit pixel change) | Held-out r |
 | --- | --- | --- | --- | --- |
